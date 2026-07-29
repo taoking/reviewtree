@@ -7,13 +7,13 @@
 | 项目 | 状态 |
 | --- | --- |
 | Git 分支 | `main` |
-| 最新提交 | 以 `git log -1 --oneline` 为准；当前待提交的是 0.2.1 图标与关闭修复 |
+| 最新提交 | 以 `git log -1 --oneline` 为准；0.2.1 图标与关闭修复已发布 |
 | PR #1 | [#1](https://github.com/taoking/reviewtree/pull/1) 已合并至 `main` |
-| GitHub CI | PR #1 的两次 `verify` macOS 工作流均成功；0.2.1 推送后应确认 `main` 的新工作流结果 |
+| GitHub CI | PR #1 的两次 `verify` macOS 工作流均成功；[0.2.1 的 main CI](https://github.com/taoking/reviewtree/actions/runs/30446630983) 已成功 |
 | 工作区 | `reviewtree_next_round_codex_prompt.md` 与 `reviewtree_pre_merge_fix_codex_prompt.md` 是本地需求输入，不应默认加入提交 |
 | 版本 / 包 | `0.2.1` / `release/ReviewTree-0.2.1-macos-aarch64.dmg` |
 
-PR #1 已按用户授权合并 `main`。本轮用户要求将 0.2.1 直接推送 `main`；之后的新需求应从最新 `main` 建立 `agent/<描述>` 分支；不得自行删除本地需求文件。
+PR #1 已按用户授权合并 `main`；0.2.1 也已按用户要求直接推送 `main` 并通过 CI。之后的新需求应从最新 `main` 建立 `agent/<描述>` 分支；不得自行删除本地需求文件。
 
 ## 本轮合并前修复
 
