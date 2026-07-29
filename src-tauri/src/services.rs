@@ -6,8 +6,11 @@ use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, types::Type, Connection, OptionalExtension, Row, Transaction};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+const MAX_ERROR_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,6 +21,35 @@ pub struct AppState {
 
 fn now() -> String {
     Utc::now().to_rfc3339()
+}
+
+pub fn append_error_log(log_dir: &Path, error: &str) -> Result<(), String> {
+    fs::create_dir_all(log_dir).map_err(|cause| format!("无法创建日志目录：{cause}"))?;
+    let log_path = log_dir.join("reviewtree.log");
+    if fs::metadata(&log_path)
+        .map(|metadata| metadata.len() >= MAX_ERROR_LOG_BYTES)
+        .unwrap_or(false)
+    {
+        let archive_path = log_dir.join("reviewtree.log.1");
+        if archive_path.exists() {
+            fs::remove_file(&archive_path)
+                .map_err(|cause| format!("无法清理旧日志归档：{cause}"))?;
+        }
+        fs::rename(&log_path, &archive_path)
+            .map_err(|cause| format!("无法轮转错误日志：{cause}"))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .map_err(|cause| format!("无法写入错误日志：{cause}"))?;
+    writeln!(
+        file,
+        "{}\tERROR\t{}",
+        now(),
+        error.replace(['\n', '\r'], " ")
+    )
+    .map_err(|cause| format!("无法写入错误日志：{cause}"))
 }
 
 fn node_from_row(row: &Row<'_>) -> rusqlite::Result<Node> {
@@ -722,19 +754,16 @@ pub fn preview_import(
 ) -> Result<ImportPreview, String> {
     let parsed = import_export::parse_input(format, content)?;
     validate_import_mode(format, &parsed, mode)?;
-    let existing: HashSet<String> = load_nodes_raw(state)?
-        .into_iter()
-        .map(|node| node.id)
-        .collect();
-    let update_count = parsed
-        .nodes
-        .iter()
-        .filter(|node| {
-            node.source_id
-                .as_ref()
-                .is_some_and(|id| existing.contains(id))
-        })
-        .count();
+    let plan = if mode == "replace" {
+        None
+    } else {
+        Some(build_import_plan(
+            &load_nodes_raw(state)?,
+            &parsed,
+            mode,
+            _target_parent_id,
+        )?)
+    };
     let max_depth = parsed
         .nodes
         .iter()
@@ -757,12 +786,10 @@ pub fn preview_import(
         settings_count: parsed.settings.len(),
         max_depth,
         empty_title_count: 0,
-        update_count: if mode == "upsert" { update_count } else { 0 },
-        create_count: if mode == "replace" {
-            parsed.nodes.len()
-        } else {
-            parsed.nodes.len() - update_count
-        },
+        update_count: plan.as_ref().map_or(0, ImportPlan::update_count),
+        create_count: plan
+            .as_ref()
+            .map_or(parsed.nodes.len(), ImportPlan::create_count),
         replace_existing_node_count,
         replace_existing_session_count,
         replace_existing_settings_count,
@@ -776,6 +803,168 @@ fn insert_node(transaction: &Transaction<'_>, node: &Node) -> Result<(), String>
         params![node.id, node.parent_id, node.title, node.status.as_str(), node.own_progress, node.progress_mode.as_str(), node.note, node.sort_order, node.created_at, node.updated_at],
     ).map_err(|error| format!("无法导入节点“{}”：{error}", node.title))?;
     Ok(())
+}
+
+struct ImportPlan {
+    creates: Vec<Node>,
+    updates: Vec<Node>,
+}
+
+impl ImportPlan {
+    fn create_count(&self) -> usize {
+        self.creates.len()
+    }
+
+    fn update_count(&self) -> usize {
+        self.updates.len()
+    }
+}
+
+fn validate_final_node_graph(nodes: &[Node]) -> Result<(), String> {
+    let mut ids = HashSet::new();
+    for node in nodes {
+        if !ids.insert(node.id.as_str()) {
+            return Err(format!("导入后存在重复节点 ID：{}。", node.id));
+        }
+    }
+    let known: HashSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
+    for node in nodes {
+        if let Some(parent_id) = &node.parent_id {
+            if parent_id == &node.id {
+                return Err(format!("节点“{}”不能把自己作为父节点。", node.title));
+            }
+            if !known.contains(parent_id.as_str()) {
+                return Err(format!("节点“{}”引用了不存在的父节点。", node.title));
+            }
+        }
+    }
+    for node in nodes {
+        if would_create_cycle(nodes, &node.id, node.parent_id.as_deref()) {
+            return Err("导入会造成节点循环关系，未写入任何数据。".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn build_import_plan(
+    existing_nodes: &[Node],
+    parsed: &ParsedImport,
+    mode: &str,
+    target_parent_id: Option<&str>,
+) -> Result<ImportPlan, String> {
+    if let Some(parent_id) = target_parent_id {
+        if !existing_nodes.iter().any(|node| node.id == parent_id) {
+            return Err("所选导入目标节点已不存在。".to_string());
+        }
+    }
+    let existing_by_id: HashMap<&str, &Node> = existing_nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+    let mut id_map = HashMap::<String, String>::new();
+    for item in &parsed.nodes {
+        if let Some(source_id) = &item.source_id {
+            let target_id = if mode == "upsert" {
+                source_id.clone()
+            } else {
+                Uuid::new_v4().to_string()
+            };
+            if id_map.insert(source_id.clone(), target_id).is_some() {
+                return Err(format!("导入中存在重复节点 ID：{source_id}。"));
+            }
+        }
+    }
+
+    let mut creates = Vec::new();
+    let mut updates = Vec::new();
+    for item in &parsed.nodes {
+        let id = item
+            .source_id
+            .as_ref()
+            .and_then(|source_id| id_map.get(source_id))
+            .cloned()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let parent_id = match &item.source_parent_id {
+            Some(parent_id) => id_map
+                .get(parent_id)
+                .cloned()
+                .or_else(|| Some(parent_id.clone())),
+            None => target_parent_id.map(str::to_string),
+        };
+        let timestamp = now();
+        let node = Node {
+            id: id.clone(),
+            parent_id,
+            title: item.title.clone(),
+            status: item.status.clone(),
+            own_progress: item.own_progress,
+            progress_mode: item.progress_mode.clone(),
+            note: item.note.clone(),
+            sort_order: item.sort_order,
+            created_at: timestamp.clone(),
+            updated_at: timestamp,
+        };
+        if mode == "upsert" && existing_by_id.contains_key(id.as_str()) {
+            updates.push(node);
+        } else {
+            creates.push(node);
+        }
+    }
+
+    let mut final_by_id: HashMap<String, Node> = existing_nodes
+        .iter()
+        .cloned()
+        .map(|node| (node.id.clone(), node))
+        .collect();
+    for node in creates.iter().chain(updates.iter()) {
+        final_by_id.insert(node.id.clone(), node.clone());
+    }
+    let final_nodes: Vec<Node> = final_by_id.into_values().collect();
+    validate_final_node_graph(&final_nodes)?;
+    Ok(ImportPlan { creates, updates })
+}
+
+fn execute_import_plan(state: &AppState, plan: ImportPlan) -> Result<(usize, usize), String> {
+    let existing_ids: HashSet<String> = load_nodes_raw(state)?
+        .into_iter()
+        .map(|node| node.id)
+        .collect();
+    let mut connection = db::open(&state.database_path)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| format!("无法开始批量导入事务：{error}"))?;
+    let mut available_ids = existing_ids;
+    let mut pending = plan.creates;
+    let created = pending.len();
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut remaining = Vec::new();
+        for node in pending {
+            if node
+                .parent_id
+                .as_deref()
+                .is_none_or(|parent_id| available_ids.contains(parent_id))
+            {
+                insert_node(&transaction, &node)?;
+                available_ids.insert(node.id.clone());
+            } else {
+                remaining.push(node);
+            }
+        }
+        if remaining.len() == before {
+            return Err("导入父子关系无法写入，事务已回滚。".to_string());
+        }
+        pending = remaining;
+    }
+    let updated = plan.updates.len();
+    for node in plan.updates {
+        transaction.execute("UPDATE nodes SET parent_id=?2,title=?3,status=?4,own_progress=?5,progress_mode=?6,note=?7,sort_order=?8,updated_at=?9 WHERE id=?1", params![node.id, node.parent_id, node.title, node.status.as_str(), node.own_progress, node.progress_mode.as_str(), node.note, node.sort_order, node.updated_at])
+            .map_err(|error| format!("无法更新导入节点：{error}"))?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| format!("无法提交批量导入：{error}"))?;
+    Ok((created, updated))
 }
 
 fn restore_backup(state: &AppState, parsed: ParsedImport) -> Result<(usize, usize), String> {
@@ -851,126 +1040,24 @@ fn restore_backup(state: &AppState, parsed: ParsedImport) -> Result<(usize, usiz
     Ok((inserted.len(), parsed.sessions.len()))
 }
 
-fn import_nodes(
-    state: &AppState,
-    parsed: ParsedImport,
-    mode: &str,
-    target_parent_id: Option<String>,
-) -> Result<(usize, usize), String> {
-    if let Some(parent_id) = &target_parent_id {
-        let connection = db::open(&state.database_path)?;
-        if !parent_exists(&connection, parent_id)? {
-            return Err("所选导入目标节点已不存在。".to_string());
-        }
-    }
-    let existing_nodes = load_nodes_raw(state)?;
-    let existing_by_id: HashMap<String, Node> = existing_nodes
-        .iter()
-        .cloned()
-        .map(|node| (node.id.clone(), node))
-        .collect();
-    let import_ids: HashSet<String> = parsed
-        .nodes
-        .iter()
-        .filter_map(|node| node.source_id.clone())
-        .collect();
-    for node in &parsed.nodes {
-        if let Some(parent) = &node.source_parent_id {
-            if !import_ids.contains(parent) && !existing_by_id.contains_key(parent) {
-                return Err(format!("导入节点“{}”引用了不存在的父节点。", node.title));
-            }
-        }
-    }
-    let mut connection = db::open(&state.database_path)?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| format!("无法开始批量导入事务：{error}"))?;
-    let mut id_map = HashMap::<String, String>::new();
-    for node in &parsed.nodes {
-        if let Some(source_id) = &node.source_id {
-            let target_id = if mode == "upsert" {
-                source_id.clone()
-            } else {
-                Uuid::new_v4().to_string()
-            };
-            id_map.insert(source_id.clone(), target_id);
-        }
-    }
-    let mut created = 0usize;
-    let mut updated = 0usize;
-    let mut inserted = HashSet::new();
-    let mut pending = parsed.nodes.clone();
-    while !pending.is_empty() {
-        let before = pending.len();
-        let mut remaining = Vec::new();
-        for item in pending {
-            let parent_id = match &item.source_parent_id {
-                Some(parent) if id_map.contains_key(parent) => Some(id_map[parent].clone()),
-                Some(parent) => Some(parent.clone()),
-                None => target_parent_id.clone(),
-            };
-            let ready = item
-                .source_parent_id
-                .as_deref()
-                .is_none_or(|parent| !id_map.contains_key(parent) || inserted.contains(parent));
-            if !ready {
-                remaining.push(item);
-                continue;
-            }
-            let id = item
-                .source_id
-                .as_ref()
-                .and_then(|source| id_map.get(source))
-                .cloned()
-                .unwrap_or_else(|| Uuid::new_v4().to_string());
-            let timestamp = now();
-            let node = Node {
-                id: id.clone(),
-                parent_id,
-                title: item.title,
-                status: item.status,
-                own_progress: item.own_progress,
-                progress_mode: item.progress_mode,
-                note: item.note,
-                sort_order: item.sort_order,
-                created_at: timestamp.clone(),
-                updated_at: timestamp,
-            };
-            if mode == "upsert" && existing_by_id.contains_key(&id) {
-                let candidate = existing_nodes.clone();
-                if would_create_cycle(&candidate, &id, node.parent_id.as_deref()) {
-                    return Err("导入会造成节点循环关系，事务已回滚。".to_string());
-                }
-                transaction.execute("UPDATE nodes SET parent_id=?2,title=?3,status=?4,own_progress=?5,progress_mode=?6,note=?7,sort_order=?8,updated_at=?9 WHERE id=?1", params![node.id, node.parent_id, node.title, node.status.as_str(), node.own_progress, node.progress_mode.as_str(), node.note, node.sort_order, node.updated_at])
-                    .map_err(|error| format!("无法更新导入节点：{error}"))?;
-                updated += 1;
-            } else {
-                insert_node(&transaction, &node)?;
-                created += 1;
-            }
-            if let Some(source_id) = item.source_id {
-                inserted.insert(source_id);
-            }
-        }
-        if remaining.len() == before {
-            return Err("导入层级无法解析，事务已回滚。".to_string());
-        }
-        pending = remaining;
-    }
-    transaction
-        .commit()
-        .map_err(|error| format!("无法提交批量导入：{error}"))?;
-    Ok((created, updated))
-}
-
 pub fn run_import(state: &AppState, input: ImportRequest) -> Result<ImportResult, String> {
     let parsed = import_export::parse_input(&input.format, &input.content)?;
     validate_import_mode(&input.format, &parsed, &input.mode)?;
+    let plan = if input.mode == "replace" {
+        None
+    } else {
+        Some(build_import_plan(
+            &load_nodes_raw(state)?,
+            &parsed,
+            &input.mode,
+            input.target_parent_id.as_deref(),
+        )?)
+    };
     let backup_path = create_protection_backup(state, "before-import")?;
     let (created, updated) = if input.mode == "replace" {
         restore_backup(state, parsed)?
     } else {
-        import_nodes(state, parsed, &input.mode, input.target_parent_id)?
+        execute_import_plan(state, plan.expect("non-replace import has a plan"))?
     };
     Ok(ImportResult {
         created,
@@ -1224,6 +1311,30 @@ mod tests {
             .unwrap();
     }
 
+    fn csv_content(rows: &[(&str, &str, &str)]) -> String {
+        let mut content =
+            "id,parent_id,path,title,status,own_progress,progress_mode,note,sort_order\n"
+                .to_string();
+        for (index, (id, parent_id, title)) in rows.iter().enumerate() {
+            content.push_str(&format!(
+                "{id},{parent_id},,{title},not_started,0,manual,,{index}\n"
+            ));
+        }
+        content
+    }
+
+    fn run_csv(state: &AppState, content: String, mode: &str) -> Result<ImportResult, String> {
+        run_import(
+            state,
+            ImportRequest {
+                format: "csv".into(),
+                content,
+                mode: mode.into(),
+                target_parent_id: None,
+            },
+        )
+    }
+
     #[test]
     fn json_only_accepts_replace_mode() {
         let state = temporary_state();
@@ -1250,6 +1361,204 @@ mod tests {
             assert!(error.contains("JSON 完整备份只能使用“完整恢复”模式"));
         }
         assert_eq!(load_nodes_raw(&state).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn csv_upsert_rejects_cross_row_cycle_without_changing_database() {
+        let state = temporary_state();
+        let a = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: None,
+                title: "A".into(),
+            },
+        )
+        .unwrap();
+        let c = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: Some(a.id.clone()),
+                title: "C".into(),
+            },
+        )
+        .unwrap();
+        let b = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: None,
+                title: "B".into(),
+            },
+        )
+        .unwrap();
+        let content = csv_content(&[
+            (&a.id, &b.id, "A"),
+            (&b.id, &c.id, "B"),
+            (&c.id, &a.id, "C"),
+        ]);
+
+        let error = run_csv(&state, content, "upsert").unwrap_err();
+        assert!(error.contains("循环"));
+        let nodes = load_nodes_raw(&state).unwrap();
+        assert_eq!(
+            nodes.iter().find(|node| node.id == a.id).unwrap().parent_id,
+            None
+        );
+        assert_eq!(
+            nodes.iter().find(|node| node.id == b.id).unwrap().parent_id,
+            None
+        );
+        assert_eq!(
+            nodes.iter().find(|node| node.id == c.id).unwrap().parent_id,
+            Some(a.id)
+        );
+    }
+
+    #[test]
+    fn csv_upsert_rejects_self_cycle_and_missing_parent_before_writing() {
+        let state = temporary_state();
+        let node = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: None,
+                title: "A".into(),
+            },
+        )
+        .unwrap();
+        let self_cycle = csv_content(&[(&node.id, &node.id, "A")]);
+        assert!(run_csv(&state, self_cycle, "upsert")
+            .unwrap_err()
+            .contains("自己"));
+        let orphan = csv_content(&[(&node.id, "missing-parent", "A")]);
+        assert!(run_csv(&state, orphan, "upsert")
+            .unwrap_err()
+            .contains("不存在的父节点"));
+        assert_eq!(load_nodes_raw(&state).unwrap()[0].parent_id, None);
+    }
+
+    #[test]
+    fn csv_upsert_accepts_multi_node_move_when_final_graph_is_valid() {
+        let state = temporary_state();
+        let a = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: None,
+                title: "A".into(),
+            },
+        )
+        .unwrap();
+        let b = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: None,
+                title: "B".into(),
+            },
+        )
+        .unwrap();
+        let c = create_node(
+            &state,
+            CreateNodeInput {
+                parent_id: Some(a.id.clone()),
+                title: "C".into(),
+            },
+        )
+        .unwrap();
+        let result = run_csv(
+            &state,
+            csv_content(&[(&a.id, "", "A"), (&b.id, &a.id, "B"), (&c.id, &b.id, "C")]),
+            "upsert",
+        )
+        .unwrap();
+        assert_eq!((result.created, result.updated), (0, 3));
+        let nodes = load_nodes_raw(&state).unwrap();
+        assert_eq!(
+            nodes.iter().find(|node| node.id == b.id).unwrap().parent_id,
+            Some(a.id)
+        );
+        assert_eq!(
+            nodes.iter().find(|node| node.id == c.id).unwrap().parent_id,
+            Some(b.id)
+        );
+    }
+
+    #[test]
+    fn csv_preview_counts_match_append_and_upsert_execution() {
+        let append_state = temporary_state();
+        let upsert_state = temporary_state();
+        let mut append_rows = Vec::new();
+        let mut upsert_rows = Vec::new();
+        for index in 0..10 {
+            if index < 4 {
+                let append = create_node(
+                    &append_state,
+                    CreateNodeInput {
+                        parent_id: None,
+                        title: format!("旧节点 {index}"),
+                    },
+                )
+                .unwrap();
+                let upsert = create_node(
+                    &upsert_state,
+                    CreateNodeInput {
+                        parent_id: None,
+                        title: format!("旧节点 {index}"),
+                    },
+                )
+                .unwrap();
+                append_rows.push((append.id, String::new(), format!("导入节点 {index}")));
+                upsert_rows.push((upsert.id, String::new(), format!("导入节点 {index}")));
+            } else {
+                let row = (
+                    format!("new-{index}"),
+                    String::new(),
+                    format!("导入节点 {index}"),
+                );
+                append_rows.push(row.clone());
+                upsert_rows.push(row);
+            }
+        }
+        let append_refs: Vec<(&str, &str, &str)> = append_rows
+            .iter()
+            .map(|(id, parent_id, title)| (id.as_str(), parent_id.as_str(), title.as_str()))
+            .collect();
+        let upsert_refs: Vec<(&str, &str, &str)> = upsert_rows
+            .iter()
+            .map(|(id, parent_id, title)| (id.as_str(), parent_id.as_str(), title.as_str()))
+            .collect();
+        let append_content = csv_content(&append_refs);
+        let upsert_content = csv_content(&upsert_refs);
+
+        let append_preview =
+            preview_import(&append_state, "csv", &append_content, "append", None).unwrap();
+        assert_eq!(
+            (append_preview.create_count, append_preview.update_count),
+            (10, 0)
+        );
+        let append_result = run_csv(&append_state, append_content, "append").unwrap();
+        assert_eq!((append_result.created, append_result.updated), (10, 0));
+
+        let upsert_preview =
+            preview_import(&upsert_state, "csv", &upsert_content, "upsert", None).unwrap();
+        assert_eq!(
+            (upsert_preview.create_count, upsert_preview.update_count),
+            (6, 4)
+        );
+        let upsert_result = run_csv(&upsert_state, upsert_content, "upsert").unwrap();
+        assert_eq!((upsert_result.created, upsert_result.updated), (6, 4));
+    }
+
+    #[test]
+    fn error_log_rotates_after_reaching_size_limit() {
+        let state = temporary_state();
+        fs::create_dir_all(&state.log_path).unwrap();
+        let log_path = state.log_path.join("reviewtree.log");
+        fs::write(&log_path, vec![b'x'; MAX_ERROR_LOG_BYTES as usize]).unwrap();
+
+        append_error_log(&state.log_path, "导入失败").unwrap();
+
+        let archive = fs::read(state.log_path.join("reviewtree.log.1")).unwrap();
+        assert_eq!(archive.len(), MAX_ERROR_LOG_BYTES as usize);
+        let current = fs::read_to_string(log_path).unwrap();
+        assert!(current.contains("ERROR\t导入失败"));
     }
 
     #[test]

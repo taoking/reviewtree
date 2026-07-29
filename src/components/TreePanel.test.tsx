@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TreePanel } from './TreePanel';
 import type { VisibleNode } from '../domain/tree';
 
@@ -26,6 +26,8 @@ const props = () => ({
 });
 
 describe('TreePanel 键盘与临时创建', () => {
+  afterEach(() => cleanup());
+
   it('使用 roving tabindex 和方向键移动选择', () => {
     const input = props();
     render(<TreePanel {...input} />);
@@ -45,5 +47,36 @@ describe('TreePanel 键盘与临时创建', () => {
     fireEvent.keyDown(draft, { key: 'Escape' });
     expect(input.onCancelCreate).toHaveBeenCalledTimes(1);
     expect(input.onCreate).not.toHaveBeenCalled();
+  });
+
+  it('Enter 仅创建一次，并在成功后继续同级新建', async () => {
+    const input = { ...props(), createRequest: { id: 1, parentId: 'root' } };
+    render(<TreePanel {...input} />);
+    const draft = screen.getByLabelText('新节点标题');
+    fireEvent.change(draft, { target: { value: '第一条' } });
+    fireEvent.keyDown(draft, { key: 'Enter' });
+    fireEvent.blur(draft);
+    await waitFor(() => expect(input.onCreate).toHaveBeenCalledTimes(1));
+    expect(input.onCreate).toHaveBeenCalledWith('root', '第一条');
+    await waitFor(() => expect(input.onStartCreate).toHaveBeenCalledWith('root'));
+    expect(input.onCancelCreate).not.toHaveBeenCalled();
+  });
+
+  it('失焦保存后结束创建，失败时保留标题并可重试', async () => {
+    const input = {
+      ...props(),
+      createRequest: { id: 1, parentId: null },
+      onCreate: vi.fn().mockRejectedValueOnce(new Error('网络错误')).mockResolvedValueOnce(undefined),
+    };
+    render(<TreePanel {...input} />);
+    const draft = screen.getByLabelText('新节点标题');
+    fireEvent.change(draft, { target: { value: '失败后重试' } });
+    fireEvent.blur(draft);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('网络错误'));
+    expect((draft as HTMLInputElement).value).toBe('失败后重试');
+    expect(input.onCancelCreate).not.toHaveBeenCalled();
+    fireEvent.keyDown(draft, { key: 'Enter' });
+    await waitFor(() => expect(input.onCreate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(input.onStartCreate).toHaveBeenCalledWith(null));
   });
 });

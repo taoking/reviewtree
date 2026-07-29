@@ -11,7 +11,7 @@ interface NodeDetailProps {
   node: NodeItem | null;
   activeTimer: ActiveTimer | null;
   now: number;
-  onUpdate: (id: string, patch: Partial<NodeItem>) => Promise<void>;
+  onUpdate: (id: string, patch: Partial<NodeItem>) => Promise<NodeItem>;
   onStart: (id: string) => void;
   onStop: () => void;
   onManualSession: (id: string, minutes: number, note: string) => Promise<void>;
@@ -34,6 +34,7 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
   const [titleError, setTitleError] = useState('');
   const [nodeError, setNodeError] = useState('');
   const [progressDraft, setProgressDraft] = useState(String(node?.ownProgress ?? 0));
+  const [progressDirty, setProgressDirty] = useState(false);
   const [minutes, setMinutes] = useState('');
   const [sessionNote, setSessionNote] = useState('');
   const [sessions, setSessions] = useState<StudySession[]>([]);
@@ -49,7 +50,17 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
   const queuedNoteRef = useRef<string | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const noteTimerRef = useRef<number | null>(null);
+  const noteGenerationRef = useRef(0);
+  const sessionRequestRef = useRef(0);
   const titleSavingRef = useRef(false);
+  const nodeId = node?.id ?? null;
+  const nodeTitle = node?.title ?? '';
+  const nodeNote = node?.note ?? '';
+  const nodeOwnProgress = node?.ownProgress ?? 0;
+  const nodeSnapshotRef = useRef({ title: nodeTitle, note: nodeNote, ownProgress: nodeOwnProgress });
+  const observedNodeTitleRef = useRef(nodeTitle);
+  const observedNodeNoteRef = useRef(nodeNote);
+  nodeSnapshotRef.current = { title: nodeTitle, note: nodeNote, ownProgress: nodeOwnProgress };
 
   const clearNoteTimer = useCallback(() => {
     if (noteTimerRef.current !== null) {
@@ -61,14 +72,18 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
   const persistNote = useCallback((): Promise<void> => {
     if (!node || noteRef.current === savedNoteRef.current || queuedNoteRef.current === noteRef.current) return saveQueueRef.current;
     const text = noteRef.current;
+    const generation = noteGenerationRef.current;
     queuedNoteRef.current = text;
     setNoteState('saving');
     const save = async () => {
       try {
-        await onUpdate(node.id, { note: text });
-        savedNoteRef.current = text;
+        const updated = await onUpdate(node.id, { note: text });
+        if (generation !== noteGenerationRef.current) return;
+        savedNoteRef.current = updated.note;
         if (noteRef.current === text) {
-          queuedNoteRef.current = text;
+          noteRef.current = updated.note;
+          queuedNoteRef.current = updated.note;
+          setNote(updated.note);
           setNoteState('saved');
           setNoteError('');
         }
@@ -100,20 +115,72 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
   useImperativeHandle(ref, () => ({ flushNote }), [flushNote]);
   useEffect(() => clearNoteTimer, [clearNoteTimer]);
 
+  useEffect(() => {
+    const snapshot = nodeSnapshotRef.current;
+    clearNoteTimer();
+    noteGenerationRef.current += 1;
+    noteRef.current = snapshot.note;
+    savedNoteRef.current = snapshot.note;
+    observedNodeNoteRef.current = snapshot.note;
+    observedNodeTitleRef.current = snapshot.title;
+    queuedNoteRef.current = null;
+    saveQueueRef.current = Promise.resolve();
+    titleSavingRef.current = false;
+    sessionRequestRef.current += 1;
+    setNote(snapshot.note);
+    setNoteState('clean');
+    setNoteError('');
+    setTitle(snapshot.title);
+    setTitleState('clean');
+    setTitleError('');
+    setNodeError('');
+    setProgressDraft(String(snapshot.ownProgress));
+    setProgressDirty(false);
+    setSessions([]);
+    setNextOffset(null);
+    setSessionsLoading(false);
+    setSessionsError('');
+    setEditingSessionId(null);
+    setSessionActionError('');
+  }, [clearNoteTimer, nodeId]);
+
+  useEffect(() => {
+    if (!nodeId || nodeNote === observedNodeNoteRef.current) return;
+    observedNodeNoteRef.current = nodeNote;
+    if (['dirty', 'saving', 'error'].includes(noteState)) return;
+    noteRef.current = nodeNote;
+    savedNoteRef.current = nodeNote;
+    queuedNoteRef.current = null;
+    setNote(nodeNote);
+  }, [nodeId, nodeNote, noteState]);
+
+  useEffect(() => {
+    if (!nodeId || nodeTitle === observedNodeTitleRef.current) return;
+    observedNodeTitleRef.current = nodeTitle;
+    if (['dirty', 'saving', 'error'].includes(titleState)) return;
+    setTitle(nodeTitle);
+  }, [nodeId, nodeTitle, titleState]);
+
+  useEffect(() => {
+    if (!progressDirty) setProgressDraft(String(nodeOwnProgress));
+  }, [nodeId, nodeOwnProgress, progressDirty]);
+
   const loadSessions = useCallback(async (offset: number, append: boolean) => {
-    if (!node) return;
+    if (!nodeId) return;
+    const request = ++sessionRequestRef.current;
     setSessionsLoading(true);
     setSessionsError('');
     try {
-      const page = await api.listNodeSessions(node.id, offset);
+      const page = await api.listNodeSessions(nodeId, offset);
+      if (request !== sessionRequestRef.current) return;
       setSessions((current) => append ? [...current, ...page.sessions] : page.sessions);
       setNextOffset(page.nextOffset);
     } catch (error) {
-      setSessionsError(failureMessage(error));
+      if (request === sessionRequestRef.current) setSessionsError(failureMessage(error));
     } finally {
-      setSessionsLoading(false);
+      if (request === sessionRequestRef.current) setSessionsLoading(false);
     }
-  }, [node]);
+  }, [nodeId]);
   useEffect(() => { void loadSessions(0, false); }, [loadSessions]);
 
   if (!node) return <section className="detail-panel empty-detail"><h2>选择一个节点</h2><p>从左侧知识树选择节点，或创建你的第一个复习主题。</p></section>;
@@ -138,8 +205,8 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
     titleSavingRef.current = true;
     setTitleState('saving');
     try {
-      await onUpdate(node.id, { title: next });
-      setTitle(next);
+      const updated = await onUpdate(node.id, { title: next });
+      setTitle(updated.title);
       setTitleState('saved');
       setTitleError('');
     } catch (error) {
@@ -151,12 +218,26 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
   };
   const saveProgress = async () => {
     const value = Number(progressDraft);
-    if (!Number.isInteger(value) || value < 0 || value > 100 || value === node.ownProgress) return;
-    try { await onUpdate(node.id, { ownProgress: value }); setNodeError(''); }
-    catch (error) { setProgressDraft(String(node.ownProgress)); setNodeError(failureMessage(error)); }
+    if (!progressDirty || !Number.isInteger(value) || value < 0 || value > 100) return;
+    if (value === node.ownProgress) {
+      setProgressDraft(String(node.ownProgress));
+      setProgressDirty(false);
+      return;
+    }
+    try {
+      const updated = await onUpdate(node.id, { ownProgress: value });
+      setProgressDraft(String(updated.ownProgress));
+      setProgressDirty(false);
+      setNodeError('');
+    } catch (error) { setProgressDraft(String(node.ownProgress)); setProgressDirty(false); setNodeError(failureMessage(error)); }
   };
   const updateNodeField = async (patch: Partial<NodeItem>) => {
-    try { await onUpdate(node.id, patch); setNodeError(''); }
+    try {
+      const updated = await onUpdate(node.id, patch);
+      setProgressDraft(String(updated.ownProgress));
+      setProgressDirty(false);
+      setNodeError('');
+    }
     catch (error) { setNodeError(failureMessage(error)); }
   };
   const startSessionEdit = (session: StudySession) => {
@@ -203,7 +284,7 @@ export const NodeDetail = forwardRef<NodeDetailHandle, NodeDetailProps>(function
         <label>进度模式<select value={node.progressMode} onChange={(event) => void updateNodeField({ progressMode: event.target.value as NodeItem['progressMode'] })}>
           <option value="manual">手动设置</option><option value="children">按子节点汇总</option>
         </select></label>
-        <label>自身进度<input type="number" min="0" max="100" value={progressDraft} onChange={(event) => setProgressDraft(event.target.value)} onBlur={() => void saveProgress()} /></label>
+        <label>自身进度<input type="number" min="0" max="100" value={progressDraft} onChange={(event) => { setProgressDraft(event.target.value); setProgressDirty(true); }} onBlur={() => void saveProgress()} /></label>
         <div className="read-field"><span>展示进度</span><strong>{node.calculatedProgress}%</strong></div>
       </div>
       {nodeError && <p className="form-error" role="alert">{nodeError}</p>}

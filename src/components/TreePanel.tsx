@@ -30,7 +30,7 @@ interface TreePanelProps {
 interface DraftNodeInputProps {
   parentId: string | null;
   level: number;
-  onCommit: (title: string) => Promise<void>;
+  onCommit: (title: string, continueCreating: boolean) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -39,14 +39,28 @@ function DraftNodeInput({ parentId, level, onCommit, onCancel }: DraftNodeInputP
   const [errorText, setErrorText] = useState('');
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const committingRef = useRef(false);
+  const keepDraftOnBlurRef = useRef(false);
   useEffect(() => { inputRef.current?.focus(); inputRef.current?.select(); }, []);
-  const commit = async () => {
+  const commit = async (continueCreating: boolean) => {
+    if (committingRef.current) return;
     const trimmed = title.trim();
-    if (!trimmed) { onCancel(); return; }
+    if (!trimmed) {
+      if (continueCreating) setErrorText('标题不能为空。');
+      else onCancel();
+      return;
+    }
+    committingRef.current = true;
     setSaving(true);
-    try { await onCommit(trimmed); }
-    catch (error) { setErrorText(error instanceof Error ? error.message : String(error)); }
-    finally { setSaving(false); }
+    try { await onCommit(trimmed, continueCreating); }
+    catch (error) {
+      keepDraftOnBlurRef.current = true;
+      setErrorText(error instanceof Error ? error.message : String(error));
+    }
+    finally {
+      committingRef.current = false;
+      setSaving(false);
+    }
   };
   return <div className="tree-row draft-row" style={{ paddingLeft: `${12 + level * 22}px` }}>
     <span className="tree-toggle">·</span>
@@ -56,9 +70,12 @@ function DraftNodeInput({ parentId, level, onCommit, onCancel }: DraftNodeInputP
       value={title}
       aria-label="新节点标题"
       placeholder={parentId ? '输入子节点标题' : '输入根节点标题'}
-      onChange={(event) => { setTitle(event.target.value); setErrorText(''); }}
-      onBlur={() => void commit()}
-      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void commit(); } if (event.key === 'Escape') { event.preventDefault(); onCancel(); } }}
+      onChange={(event) => { keepDraftOnBlurRef.current = false; setTitle(event.target.value); setErrorText(''); }}
+      onBlur={() => { if (!keepDraftOnBlurRef.current) void commit(false); }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') { event.preventDefault(); void commit(true); }
+        if (event.key === 'Escape' && !saving) { event.preventDefault(); onCancel(); }
+      }}
       disabled={saving}
     />
     {errorText && <span className="inline-error" role="alert">{errorText}</span>}
@@ -116,7 +133,11 @@ export function TreePanel({ rows, selectedId, expanded, createRequest, onSelect,
     const index = createRequest.parentId ? rows.findIndex(({ node }) => node.id === createRequest.parentId) + 1 : rows.length;
     listRef.current.scrollTop = Math.max(0, index * ROW_HEIGHT - Math.floor(listRef.current.clientHeight / 2));
   }, [createRequest, rows]);
-  const draftRow = createRequest && <DraftNodeInput key={createRequest.id} parentId={createRequest.parentId} level={draftLevel} onCancel={onCancelCreate} onCommit={async (title) => { await onCreate(createRequest.parentId, title); onStartCreate(createRequest.parentId); }} />;
+  const draftRow = createRequest && <DraftNodeInput key={createRequest.id} parentId={createRequest.parentId} level={draftLevel} onCancel={onCancelCreate} onCommit={async (title, continueCreating) => {
+    await onCreate(createRequest.parentId, title);
+    if (continueCreating) onStartCreate(createRequest.parentId);
+    else onCancelCreate();
+  }} />;
   const items: Array<{ kind: 'node'; row: VisibleNode; index: number } | { kind: 'draft'; key: number }> = [];
   rows.forEach((row, index) => {
     items.push({ kind: 'node', row, index });

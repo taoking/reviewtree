@@ -6,20 +6,11 @@ mod services;
 
 use services::AppState;
 use std::fs;
-use std::io::Write;
 use tauri::{Manager, State};
 
 fn command_error<T>(state: &AppState, result: Result<T, String>) -> Result<T, String> {
     if let Err(error) = &result {
-        let path = state.log_path.join("reviewtree.log");
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(
-                file,
-                "{}\tERROR\t{}",
-                chrono::Utc::now().to_rfc3339(),
-                error.replace(['\n', '\r'], " ")
-            );
-        }
+        let _ = services::append_error_log(&state.log_path, error);
     }
     result
 }

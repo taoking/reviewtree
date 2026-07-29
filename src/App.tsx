@@ -98,6 +98,7 @@ export default function App() {
     const updated = await api.updateNode({ id, ...patch });
     setData((current) => current ? { ...current, nodes: current.nodes.map((node) => node.id === id ? { ...node, ...updated } : node) } : current);
     if (patch.status !== undefined || patch.ownProgress !== undefined || patch.progressMode !== undefined) await refresh();
+    return updated;
   };
   const deleteNode = async (id: string) => {
     const saved = (await detailRef.current?.flushNote()) ?? true;
@@ -147,7 +148,7 @@ export default function App() {
     {data.activeTimer && <div className="active-timer"><span>正在学习：{activeTimerNode?.title ?? '已删除节点'}</span><strong>{formatDuration(Math.max(0, Math.floor((now - new Date(data.activeTimer.startedAt).getTime()) / 1000) + data.activeTimer.accumulatedSeconds))}</strong><button onClick={() => void run(stopTimer)}>停止并保存</button><button onClick={() => void run(async () => { if (window.confirm('确定放弃这个未保存的活动计时器？')) { await api.discardTimer(); await refresh(); } })}>放弃</button></div>}
     {message && <div className="notice" role="status">{message}<button onClick={() => setMessage('')} aria-label="关闭提示">×</button></div>}
     <div className="workspace"><aside className="tree-panel"><div className="tree-panel-header"><h1>知识树</h1><label><input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} /> 显示已完成</label><span><button onClick={() => setExpanded(new Set(data.nodes.map((node) => node.id)))}>全部展开</button><button onClick={() => setExpanded(new Set())}>全部折叠</button></span></div>
-      <TreePanel rows={rows} selectedId={selectedId} expanded={expanded} createRequest={createRequest} onSelect={(id) => void select(id)} onToggle={toggle} onStartCreate={startCreate} onCancelCreate={() => setCreateRequest(null)} onCreate={createNode} onRename={(id, title) => updateNode(id, { title })} onDropOn={(draggedId, targetId) => void run(() => moveInto(draggedId, targetId))} onIndent={(id, promote) => void run(() => indentNode(id, promote))} onDelete={(id) => void run(() => deleteNode(id))} />
+      <TreePanel rows={rows} selectedId={selectedId} expanded={expanded} createRequest={createRequest} onSelect={(id) => void select(id)} onToggle={toggle} onStartCreate={startCreate} onCancelCreate={() => setCreateRequest(null)} onCreate={createNode} onRename={async (id, title) => { await updateNode(id, { title }); }} onDropOn={(draggedId, targetId) => void run(() => moveInto(draggedId, targetId))} onIndent={(id, promote) => void run(() => indentNode(id, promote))} onDelete={(id) => void run(() => deleteNode(id))} />
     </aside><NodeDetail ref={detailRef} key={selectedNode?.id ?? 'empty'} node={selectedNode} activeTimer={data.activeTimer} now={now} onUpdate={updateNode} onStart={(id) => void run(() => startTimer(id))} onStop={() => void run(stopTimer)} onManualSession={addManual} onSessionChanged={() => refresh()} onDelete={(id) => void run(() => deleteNode(id))} /></div>
     <footer>数据：{data.appInfo.databasePath}{' · 备份：'}{data.appInfo.backupPath}</footer>
     {dialog && <ImportDialog initialFormat={dialog.format} initialContent={dialog.content} selectedNode={selectedNode} onPreview={async (format, content, mode, targetParentId) => {
