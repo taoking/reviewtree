@@ -1,0 +1,20 @@
+# 架构说明
+
+```text
+React UI
+  ├─ components/：树、详情、导入预览
+  ├─ domain/tree.ts：可见树、祖先展开、时长格式化
+  └─ api.ts：唯一 Tauri 调用入口
+          ↓ invoke
+Rust Tauri commands (src-tauri/src/lib.rs)
+  ├─ services.rs：节点、计时、搜索、备份、导入事务
+  ├─ domain.rs：标题、状态/进度、路径、循环规则
+  ├─ import_export.rs：JSON / Markdown / CSV 适配器
+  └─ db.rs：SQLite 连接、外键、迁移与数据库快照
+          ↓
+SQLite + backups/*.json
+```
+
+所有 SQLite 连接都启用 `PRAGMA foreign_keys = ON`。批量导入和恢复使用事务；任何一步失败都会回滚。唯一活动计时器使用 `active_timer(id=1)`，因此应用退出后可恢复并让用户停止保存或放弃。
+
+节点与学习记录使用批量读取，再由服务层构建直接子节点索引、时长 memo 与展示进度，避免 N+1 查询。
