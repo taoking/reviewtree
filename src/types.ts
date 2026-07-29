@@ -44,24 +44,35 @@ export interface AppInfo {
 
 export interface BootstrapData {
   nodes: NodeItem[];
-  sessions: StudySession[];
   activeTimer: ActiveTimer | null;
   appInfo: AppInfo;
 }
 
+export interface SessionPage {
+  sessions: StudySession[];
+  nextOffset: number | null;
+}
+
 export interface SearchResult {
+  id: string;
+  title: string;
   path: string;
-  node: NodeItem;
+  status: NodeStatus;
+  calculatedProgress: number;
 }
 
 export interface ImportPreview {
   format: 'json' | 'markdown' | 'csv';
   nodeCount: number;
   sessionCount: number;
+  settingsCount: number;
   maxDepth: number;
   emptyTitleCount: number;
   updateCount: number;
   createCount: number;
+  replaceExistingNodeCount: number;
+  replaceExistingSessionCount: number;
+  replaceExistingSettingsCount: number;
   warnings: string[];
 }
 

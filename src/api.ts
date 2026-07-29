@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { ActiveTimer, BootstrapData, ImportMode, ImportPreview, NodeItem, SearchResult, StudySession } from './types';
+import type { ActiveTimer, BootstrapData, ImportMode, ImportPreview, NodeItem, SearchResult, SessionPage, StudySession } from './types';
 
 type UpdateInput = Partial<Pick<NodeItem, 'title' | 'status' | 'ownProgress' | 'progressMode' | 'note'>> & { id: string };
 
@@ -18,11 +18,16 @@ export const api = {
   discardTimer: () => call<void>('discard_timer'),
   addManualSession: (nodeId: string, durationMinutes: number, note: string) =>
     call<StudySession>('create_manual_session', { input: { nodeId, durationMinutes, note } }),
+  listNodeSessions: (nodeId: string, offset = 0, limit = 30) => call<SessionPage>('list_node_sessions', { nodeId, offset, limit }),
+  updateStudySession: (id: string, durationMinutes: number, note: string) =>
+    call<StudySession>('update_study_session', { input: { id, durationMinutes, note } }),
+  deleteStudySession: (id: string) => call<void>('delete_study_session', { id }),
   exportJson: () => call<string>('export_json'),
   exportMarkdown: () => call<string>('export_markdown'),
   exportCsv: () => call<string>('export_csv'),
   createBackup: () => call<string>('create_backup'),
-  previewImport: (format: string, content: string) => call<ImportPreview>('preview_import', { format, content }),
+  previewImport: (format: string, content: string, mode: ImportMode, targetParentId: string | null) =>
+    call<ImportPreview>('preview_import', { format, content, mode, targetParentId }),
   runImport: (format: string, content: string, mode: ImportMode, targetParentId: string | null) =>
     call<{ created: number; updated: number; backupPath: string }>('run_import', { input: { format, content, mode, targetParentId } }),
   writeExportFile: (path: string, content: string) => call<void>('write_export_file', { path, content }),
