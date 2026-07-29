@@ -39,6 +39,20 @@ pub fn apply_status_progress(
     Ok((status, progress))
 }
 
+pub fn validate_status_progress(status: &NodeStatus, progress: i32) -> Result<(), String> {
+    if !(0..=100).contains(&progress) {
+        return Err("进度必须在 0 到 100 之间。".to_string());
+    }
+    match status {
+        NodeStatus::Completed if progress != 100 => Err("已完成节点的进度必须为 100。".to_string()),
+        NodeStatus::NotStarted if progress != 0 => Err("未开始节点的进度必须为 0。".to_string()),
+        NodeStatus::InProgress if !(1..=99).contains(&progress) => {
+            Err("进行中节点的进度必须在 1 到 99 之间。".to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
 #[allow(dead_code)]
 pub fn calculated_progress(node: &Node, children: &[&Node]) -> i32 {
     if node.progress_mode == ProgressMode::Manual {
@@ -82,7 +96,10 @@ pub fn node_path(nodes: &[Node], node_id: &str) -> String {
             break;
         }
         parts.push(node.title.clone());
-        cursor = node.parent_id.as_deref().and_then(|id| by_id.get(id).copied());
+        cursor = node
+            .parent_id
+            .as_deref()
+            .and_then(|id| by_id.get(id).copied());
     }
     parts.reverse();
     parts.join(" / ")
@@ -95,17 +112,49 @@ mod tests {
 
     fn node(id: &str, parent_id: Option<&str>, progress: i32, status: NodeStatus) -> Node {
         Node {
-            id: id.to_string(), parent_id: parent_id.map(str::to_string), title: id.to_string(), status,
-            own_progress: progress, progress_mode: ProgressMode::Children, note: String::new(), sort_order: 0,
-            created_at: String::new(), updated_at: String::new(),
+            id: id.to_string(),
+            parent_id: parent_id.map(str::to_string),
+            title: id.to_string(),
+            status,
+            own_progress: progress,
+            progress_mode: ProgressMode::Children,
+            note: String::new(),
+            sort_order: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
         }
     }
 
     #[test]
     fn status_and_progress_follow_rules() {
-        assert_eq!(apply_status_progress(NodeStatus::NotStarted, 0, Some(NodeStatus::Completed), None).unwrap(), (NodeStatus::Completed, 100));
-        assert_eq!(apply_status_progress(NodeStatus::NotStarted, 0, None, Some(60)).unwrap(), (NodeStatus::InProgress, 60));
-        assert_eq!(apply_status_progress(NodeStatus::InProgress, 60, Some(NodeStatus::NotStarted), None).unwrap(), (NodeStatus::NotStarted, 0));
+        assert_eq!(
+            apply_status_progress(NodeStatus::NotStarted, 0, Some(NodeStatus::Completed), None)
+                .unwrap(),
+            (NodeStatus::Completed, 100)
+        );
+        assert_eq!(
+            apply_status_progress(NodeStatus::NotStarted, 0, None, Some(60)).unwrap(),
+            (NodeStatus::InProgress, 60)
+        );
+        assert_eq!(
+            apply_status_progress(
+                NodeStatus::InProgress,
+                60,
+                Some(NodeStatus::NotStarted),
+                None
+            )
+            .unwrap(),
+            (NodeStatus::NotStarted, 0)
+        );
+    }
+
+    #[test]
+    fn imported_status_and_progress_must_be_consistent() {
+        assert!(validate_status_progress(&NodeStatus::Completed, 100).is_ok());
+        assert!(validate_status_progress(&NodeStatus::Paused, 35).is_ok());
+        assert!(validate_status_progress(&NodeStatus::Completed, 99).is_err());
+        assert!(validate_status_progress(&NodeStatus::NotStarted, 1).is_err());
+        assert!(validate_status_progress(&NodeStatus::InProgress, 0).is_err());
     }
 
     #[test]

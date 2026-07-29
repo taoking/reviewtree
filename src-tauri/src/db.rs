@@ -6,7 +6,8 @@ use std::path::Path;
 const INITIAL_SCHEMA: &str = include_str!("../migrations/001_initial.sql");
 
 pub fn open(path: &Path) -> Result<Connection, String> {
-    let connection = Connection::open(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
+    let connection =
+        Connection::open(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
     connection
         .pragma_update(None, "foreign_keys", "ON")
         .map_err(|error| format!("无法启用数据库外键约束：{error}"))?;
@@ -28,7 +29,11 @@ pub fn migrate(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("无法检查数据库迁移状态：{error}"))?;
     if applied.is_some() {
         let version: Option<i64> = connection
-            .query_row("SELECT version FROM schema_migrations WHERE version = 1", [], |row| row.get(0))
+            .query_row(
+                "SELECT version FROM schema_migrations WHERE version = 1",
+                [],
+                |row| row.get(0),
+            )
             .optional()
             .map_err(|error| format!("无法读取数据库迁移记录：{error}"))?;
         if version.is_some() {

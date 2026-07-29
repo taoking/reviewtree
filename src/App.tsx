@@ -1,8 +1,9 @@
 import { save } from '@tauri-apps/plugin-dialog';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
-import { NodeDetail } from './components/NodeDetail';
-import { TreePanel } from './components/TreePanel';
+import { NodeDetail, type NodeDetailHandle } from './components/NodeDetail';
+import { TreePanel, type CreateRequest } from './components/TreePanel';
 import { ImportDialog } from './components/ImportDialog';
 import { ancestorIds, childrenByParent, formatDuration, visibleNodes } from './domain/tree';
 import type { BootstrapData, ImportMode, NodeItem } from './types';
@@ -10,7 +11,7 @@ import type { BootstrapData, ImportMode, NodeItem } from './types';
 type DialogState = { format: 'json' | 'markdown' | 'csv'; content?: string } | null;
 
 function errorMessage(error: unknown): string {
-  return typeof error === 'string' ? error : error instanceof Error ? error.message : '操作失败，请查看本地日志后重试。';
+  return typeof error === 'string' ? error : error instanceof Error ? error.message : '操作失败，请重试；若持续发生，请先导出备份。';
 }
 
 function fileName(format: 'json' | 'markdown' | 'csv') {
@@ -29,6 +30,9 @@ export default function App() {
   const [dialog, setDialog] = useState<DialogState>(null);
   const [message, setMessage] = useState('');
   const [now, setNow] = useState(() => Date.now());
+  const [createRequest, setCreateRequest] = useState<CreateRequest | null>(null);
+  const detailRef = useRef<NodeDetailHandle>(null);
+  const createRequestId = useRef(0);
 
   const refresh = useCallback(async (preserveSelection = true) => {
     const next = await api.bootstrap();
@@ -47,20 +51,58 @@ export default function App() {
     const timer = window.setTimeout(() => void run(async () => setResults(await api.search(query))), 180);
     return () => window.clearTimeout(timer);
   }, [query, run]);
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        unlisten = await getCurrentWindow().onCloseRequested(async (event) => {
+          const saved = (await detailRef.current?.flushNote()) ?? true;
+          if (!saved) {
+            event.preventDefault();
+            setMessage('备注尚未保存，已阻止关闭。请检查网络或重试保存。');
+          }
+        });
+      } catch {
+        // 浏览器测试环境没有 Tauri 窗口，忽略即可。
+      }
+    })();
+    return () => unlisten?.();
+  }, []);
 
   const selectedNode = data?.nodes.find((node) => node.id === selectedId) ?? null;
   const rows = useMemo(() => visibleNodes(data?.nodes ?? [], expanded, showCompleted), [data?.nodes, expanded, showCompleted]);
   const activeTimerNode = data?.activeTimer ? data.nodes.find((node) => node.id === data.activeTimer?.nodeId) : null;
 
-  const select = (id: string) => { setSelectedId(id); setExpanded((current) => new Set([...current, ...ancestorIds(data?.nodes ?? [], id)])); setQuery(''); setResults([]); };
+  const select = async (id: string) => {
+    const saved = (await detailRef.current?.flushNote()) ?? true;
+    if (!saved) { setMessage('备注保存失败，已保留当前编辑内容；请重试后再切换节点。'); return; }
+    setSelectedId(id);
+    setExpanded((current) => new Set([...current, ...ancestorIds(data?.nodes ?? [], id)]));
+    setQuery('');
+    setResults([]);
+  };
   const toggle = (id: string) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
-  const createNode = async (parentId: string | null, title = '新节点') => {
+  const startCreate = (parentId: string | null) => {
+    if (parentId) setExpanded((current) => new Set(current).add(parentId));
+    setCreateRequest({ id: ++createRequestId.current, parentId });
+  };
+  const createNode = async (parentId: string | null, title: string) => {
+    const saved = (await detailRef.current?.flushNote()) ?? true;
+    if (!saved) throw new Error('当前备注尚未保存，请重试后再创建节点。');
     const node = await api.createNode(parentId, title);
     if (parentId) setExpanded((current) => new Set(current).add(parentId));
-    await refresh(); setSelectedId(node.id);
+    await refresh();
+    await select(node.id);
   };
-  const updateNode = async (id: string, patch: Partial<NodeItem>) => { await api.updateNode({ id, ...patch }); await refresh(); };
+  const updateNode = async (id: string, patch: Partial<NodeItem>) => {
+    const updated = await api.updateNode({ id, ...patch });
+    setData((current) => current ? { ...current, nodes: current.nodes.map((node) => node.id === id ? { ...node, ...updated } : node) } : current);
+    if (patch.status !== undefined || patch.ownProgress !== undefined || patch.progressMode !== undefined) await refresh();
+    return updated;
+  };
   const deleteNode = async (id: string) => {
+    const saved = (await detailRef.current?.flushNote()) ?? true;
+    if (!saved) throw new Error('当前备注尚未保存，请重试后再删除。');
     const summary = await api.deleteSummary(id);
     const confirmed = window.confirm(`将删除 ${summary[0]} 个节点、${summary[1]} 条学习记录（${formatDuration(summary[2])}）。此操作不可直接撤销，是否继续？`);
     if (!confirmed) return;
@@ -80,48 +122,37 @@ export default function App() {
     if (target) { await api.writeExportFile(target, content); setMessage(`已导出到：${target}`); }
   };
   const confirmImport = async (format: string, content: string, mode: ImportMode, targetParentId: string | null) => {
-    if (mode === 'replace' && !window.confirm('完整恢复会替换当前全部数据。应用会先创建保护备份，是否继续？')) return;
+    if (format === 'json' && !window.confirm('JSON 完整恢复将替换当前全部节点、学习记录和设置。恢复前会创建保护备份，是否继续？')) return;
     const result = await api.runImport(format, content, mode, targetParentId);
     setMessage(`导入完成：新增 ${result.created}，更新 ${result.updated}。保护备份：${result.backupPath}`);
     setDialog(null); await refresh(false);
   };
-  const keyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).matches('input, textarea, select')) return;
-    const currentIndex = rows.findIndex((row) => row.node.id === selectedId);
-    const current = rows[currentIndex]?.node;
+  const indentNode = async (id: string, promote: boolean) => {
+    const current = data?.nodes.find((node) => node.id === id);
     if (!current) return;
-    if (event.key === 'ArrowDown' && rows[currentIndex + 1]) { event.preventDefault(); select(rows[currentIndex + 1].node.id); }
-    if (event.key === 'ArrowUp' && rows[currentIndex - 1]) { event.preventDefault(); select(rows[currentIndex - 1].node.id); }
-    if (event.key === 'ArrowRight') { event.preventDefault(); setExpanded((items) => new Set(items).add(current.id)); }
-    if (event.key === 'ArrowLeft') { event.preventDefault(); if (expanded.has(current.id)) toggle(current.id); else if (current.parentId) select(current.parentId); }
-    if (event.key === 'Enter') { event.preventDefault(); void run(() => createNode(current.parentId)); }
-    if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); void run(() => deleteNode(current.id)); }
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      const siblings = childrenByParent(data?.nodes ?? []).get(current.parentId) ?? [];
-      const index = siblings.findIndex((node) => node.id === current.id);
-      if (event.shiftKey && current.parentId) {
-        const parent = data?.nodes.find((node) => node.id === current.parentId);
-        if (parent) void run(async () => { await api.moveNode(current.id, parent.parentId, parent.sortOrder + 1); await refresh(); });
-      } else if (!event.shiftKey && index > 0) void run(async () => { await api.moveNode(current.id, siblings[index - 1].id, 0); await refresh(); });
-    }
+    const siblings = childrenByParent(data?.nodes ?? []).get(current.parentId) ?? [];
+    const index = siblings.findIndex((node) => node.id === current.id);
+    if (promote && current.parentId) {
+      const parent = data?.nodes.find((node) => node.id === current.parentId);
+      if (parent) { await api.moveNode(current.id, parent.parentId, parent.sortOrder + 1); await refresh(); }
+    } else if (!promote && index > 0) { await api.moveNode(current.id, siblings[index - 1].id, 0); await refresh(); }
   };
 
   if (!data) return <main className="loading">正在打开本地数据库…</main>;
-  return <main className="app-shell" onKeyDown={keyDown} tabIndex={-1}>
+  return <main className="app-shell">
     <header className="topbar"><div className="brand"><strong>ReviewTree</strong><span>本地复习计划</span></div>
       <div className="search-box"><input value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value.trim()) setResults([]); }} placeholder="搜索标题或备注" aria-label="搜索标题或备注" />
-        {results.length > 0 && <div className="search-results">{results.map((result) => <button key={result.node.id} onClick={() => select(result.node.id)}><strong>{result.node.title}</strong><span>{result.path} · {result.node.calculatedProgress}%</span></button>)}</div>}</div>
-      <div className="toolbar"><button onClick={() => void run(() => createNode(null))}>新建根节点</button><button onClick={() => setDialog({ format: 'markdown', content: '' })}>粘贴大纲</button><button onClick={() => setDialog({ format: 'markdown' })}>导入</button><button onClick={() => void run(() => exportData('markdown'))}>导出 MD</button><button onClick={() => void run(() => exportData('csv'))}>导出 CSV</button><button onClick={() => void run(() => exportData('json'))}>完整备份</button></div>
+        {results.length > 0 && <div className="search-results">{results.map((result) => <button key={result.id} onClick={() => void select(result.id)}><strong>{result.title}</strong><span>{result.path} · {result.calculatedProgress}%</span></button>)}</div>}</div>
+      <div className="toolbar"><button onClick={() => startCreate(null)}>新建根节点</button><button onClick={() => setDialog({ format: 'markdown', content: '' })}>粘贴大纲</button><button onClick={() => setDialog({ format: 'markdown' })}>导入</button><button onClick={() => void run(() => exportData('markdown'))}>导出 MD</button><button onClick={() => void run(() => exportData('csv'))}>导出 CSV</button><button onClick={() => void run(() => exportData('json'))}>完整备份</button></div>
     </header>
     {data.activeTimer && <div className="active-timer"><span>正在学习：{activeTimerNode?.title ?? '已删除节点'}</span><strong>{formatDuration(Math.max(0, Math.floor((now - new Date(data.activeTimer.startedAt).getTime()) / 1000) + data.activeTimer.accumulatedSeconds))}</strong><button onClick={() => void run(stopTimer)}>停止并保存</button><button onClick={() => void run(async () => { if (window.confirm('确定放弃这个未保存的活动计时器？')) { await api.discardTimer(); await refresh(); } })}>放弃</button></div>}
     {message && <div className="notice" role="status">{message}<button onClick={() => setMessage('')} aria-label="关闭提示">×</button></div>}
     <div className="workspace"><aside className="tree-panel"><div className="tree-panel-header"><h1>知识树</h1><label><input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} /> 显示已完成</label><span><button onClick={() => setExpanded(new Set(data.nodes.map((node) => node.id)))}>全部展开</button><button onClick={() => setExpanded(new Set())}>全部折叠</button></span></div>
-      <TreePanel rows={rows} selectedId={selectedId} onSelect={select} onToggle={toggle} onCreateChild={(id) => void run(() => createNode(id || null))} onRename={(id, title) => run(() => updateNode(id, { title }))} onDropOn={(draggedId, targetId) => void run(() => moveInto(draggedId, targetId))} />
-    </aside><NodeDetail key={selectedNode?.id ?? 'empty'} node={selectedNode} sessions={data.sessions} activeTimer={data.activeTimer} now={now} onUpdate={(id, patch) => run(() => updateNode(id, patch))} onStart={(id) => void run(() => startTimer(id))} onStop={() => void run(stopTimer)} onManualSession={(id, minutes, note) => run(() => addManual(id, minutes, note))} onDelete={(id) => void run(() => deleteNode(id))} /></div>
+      <TreePanel rows={rows} selectedId={selectedId} expanded={expanded} createRequest={createRequest} onSelect={(id) => void select(id)} onToggle={toggle} onStartCreate={startCreate} onCancelCreate={() => setCreateRequest(null)} onCreate={createNode} onRename={async (id, title) => { await updateNode(id, { title }); }} onDropOn={(draggedId, targetId) => void run(() => moveInto(draggedId, targetId))} onIndent={(id, promote) => void run(() => indentNode(id, promote))} onDelete={(id) => void run(() => deleteNode(id))} />
+    </aside><NodeDetail ref={detailRef} key={selectedNode?.id ?? 'empty'} node={selectedNode} activeTimer={data.activeTimer} now={now} onUpdate={updateNode} onStart={(id) => void run(() => startTimer(id))} onStop={() => void run(stopTimer)} onManualSession={addManual} onSessionChanged={() => refresh()} onDelete={(id) => void run(() => deleteNode(id))} /></div>
     <footer>数据：{data.appInfo.databasePath}{' · 备份：'}{data.appInfo.backupPath}</footer>
-    {dialog && <ImportDialog initialFormat={dialog.format} initialContent={dialog.content} selectedNode={selectedNode} onPreview={async (format, content) => {
-      try { return await api.previewImport(format, content); } catch (error) { setMessage(errorMessage(error)); throw error; }
+    {dialog && <ImportDialog initialFormat={dialog.format} initialContent={dialog.content} selectedNode={selectedNode} onPreview={async (format, content, mode, targetParentId) => {
+      try { return await api.previewImport(format, content, mode, targetParentId); } catch (error) { setMessage(errorMessage(error)); throw error; }
     }} onConfirm={confirmImport} onClose={() => setDialog(null)} />}
   </main>;
 }

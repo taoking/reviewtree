@@ -117,9 +117,15 @@ pub struct AppInfo {
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapData {
     pub nodes: Vec<NodeWithStats>,
-    pub sessions: Vec<StudySession>,
     pub active_timer: Option<ActiveTimer>,
     pub app_info: AppInfo,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPage {
+    pub sessions: Vec<StudySession>,
+    pub next_offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +165,14 @@ pub struct ManualSessionInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpdateStudySessionInput {
+    pub id: String,
+    pub duration_minutes: i64,
+    pub note: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StopTimerInput {
     pub note: String,
 }
@@ -166,9 +180,11 @@ pub struct StopTimerInput {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
-    #[serde(flatten)]
-    pub node: NodeWithStats,
+    pub id: String,
+    pub title: String,
     pub path: String,
+    pub status: NodeStatus,
+    pub calculated_progress: i32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -189,10 +205,14 @@ pub struct ImportPreview {
     pub format: String,
     pub node_count: usize,
     pub session_count: usize,
+    pub settings_count: usize,
     pub max_depth: usize,
     pub empty_title_count: usize,
     pub update_count: usize,
     pub create_count: usize,
+    pub replace_existing_node_count: usize,
+    pub replace_existing_session_count: usize,
+    pub replace_existing_settings_count: usize,
     pub warnings: Vec<String>,
 }
 

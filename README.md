@@ -4,12 +4,13 @@ ReviewTree 是本地优先的桌面复习任务记录工具：以无限层级知
 
 ## 当前功能
 
-- 创建、编辑、删除树节点；双击树节点可改标题，支持键盘导航、缩进/提升。
+- 创建、编辑、删除树节点；新节点在确认标题前不会写入数据库，支持键盘导航、缩进/提升。
 - 状态与进度联动；父节点可手动设置或按直接子节点自动汇总。
 - 拖放节点到另一节点下以改变父级，并阻止循环关系。
-- 记录备注、开始/停止计时、活动计时器恢复、手动补录和祖先累计时长。
-- 标题与备注全局搜索并定位完整路径。
-- Markdown 大纲、JSON 完整备份、CSV 节点表的预览导入与导出。
+- 备注 700ms 防抖自动保存、离开节点和关闭窗口前强制保存；失败时保留内容并可重试。
+- 记录备注、开始/停止计时、活动计时器恢复、手动补录、单条记录编辑/删除和祖先累计时长。
+- 标题与备注参数化搜索（最多 50 条）并定位完整路径；学习记录按当前节点分页加载，树支持大数据量窗口化渲染。
+- Markdown 大纲、JSON 完整备份、CSV 节点表的预览导入与导出；CSV 写入前会按最终父子图校验孤儿、自引用与循环。
 - 导入、完整恢复、删除前自动 JSON 保护备份；数据库迁移前数据库快照。
 
 ## 技术栈
@@ -36,11 +37,13 @@ npm run tauri build
 
 ## macOS 发布包
 
-Apple Silicon（arm64）DMG 位于 [`release/ReviewTree-0.1.0-macos-aarch64.dmg`](release/ReviewTree-0.1.0-macos-aarch64.dmg)。
+Apple Silicon（arm64）DMG 位于 [`release/ReviewTree-0.2.0-macos-aarch64.dmg`](release/ReviewTree-0.2.0-macos-aarch64.dmg)。
 
 ```text
-SHA-256: 5b79f37879249fa2f0fbefb5a160bd989b455e8352b3e2fef9531b84fb1d43f6
+SHA-256: 6292213cd2cafcb9497fab5ab06e9282224affbbfe8660388ed408aa1f1d0cb1
 ```
+
+该仓库构建的 DMG 尚未使用 Apple Developer 证书签名或公证；首次打开时 macOS 可能要求在“系统设置 → 隐私与安全性”中手动允许。
 
 ## 数据位置
 
@@ -48,15 +51,15 @@ macOS 默认目录：`~/Library/Application Support/com.reviewtree.desktop/`。
 
 - SQLite：`reviewtree.sqlite3`
 - 自动备份：`backups/`
-- 日志目录：`logs/`
+- 日志：`logs/reviewtree.log`（仅记录后端命令失败的时间与错误摘要；达到 5MB 时保留一份 `reviewtree.log.1` 后轮转）
 
 界面底部会显示当前数据库与备份目录。应用运行时不要手动修改 SQLite 文件。
 
 ## 已知限制
 
-- 学习记录当前可创建和查看；编辑、删除单条记录会在下一轮补齐。
 - 拖放以“放入目标节点作为子节点”为主；精确的同级拖放排序是后续增强。
 - 备注按纯文本保存并可包含 Markdown；目前没有渲染预览面板。
-- `app_settings` 已迁移，主题遵从系统，但还没有独立设置页和日志查看器。
+- 学习记录编辑仅支持时长和说明；结束时间保持不变并据此重算开始时间，暂不支持直接修改日期或结束时间。
+- `app_settings` 已迁移，主题遵从系统，但还没有独立设置页或日志查看界面。
 
-参见 [架构](docs/architecture.md)、[数据模型](docs/data-model.md)、[导入说明（供 Codex 使用）](docs/importing-learning-tasks.md)、[导入导出格式](docs/import-export-format.md) 和 [手动验收清单](docs/manual-test-checklist.md)。
+参见 [工作内容介绍](docs/work-overview.md)、[交接日志](docs/handoff-log.md)、[开发说明](docs/development-guide.md)、[架构](docs/architecture.md)、[数据模型](docs/data-model.md)、[导入说明（供 Codex 使用）](docs/importing-learning-tasks.md)、[导入导出格式](docs/import-export-format.md)、[性能报告](docs/performance-report.md) 和 [手动验收清单](docs/manual-test-checklist.md)。

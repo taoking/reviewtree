@@ -65,7 +65,7 @@
 | `paused` | 已暂停 |
 | `skipped` | 已跳过 |
 
-`progress` 必须是 0 到 100 的整数。Markdown 导入只导入节点；学习时长请使用 JSON 完整备份恢复。
+`progress` 必须是 0 到 100 的整数，且必须与状态一致：`not_started=0`、`in_progress=1..99`、`completed=100`；`paused` 和 `skipped` 可保留任意有效进度。Markdown 导入只导入节点；学习时长请使用 JSON 完整备份恢复。
 
 ## 何时使用 CSV 或 JSON
 
@@ -73,9 +73,9 @@
 | --- | --- |
 | 新增一批学习主题 | Markdown，选择“仅新增” |
 | 使用 Numbers/Excel 批量修改已有节点 | CSV，选择“按稳定 ID 更新并新增” |
-| 将整套数据迁移到另一台电脑 | JSON，选择“完整替换” |
+| 将整套数据迁移到另一台电脑 | JSON，选择“完整恢复” |
 
-CSV 必须保留完整表头：`id,parent_id,path,title,status,own_progress,progress_mode,note,sort_order`。`id` 和 `parent_id` 是稳定引用，不能用标题替代。JSON 完整替换会覆盖现有全部数据，只应使用由 ReviewTree 导出的可信备份。
+CSV 必须保留完整表头：`id,parent_id,path,title,status,own_progress,progress_mode,note,sort_order`。`id` 和 `parent_id` 是稳定引用，不能用标题替代。JSON 只允许“完整恢复”，会覆盖现有全部节点、学习记录和设置；只应使用由 ReviewTree 导出的可信备份。
 
 ## 数据安全约定
 
