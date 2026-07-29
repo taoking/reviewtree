@@ -1,6 +1,6 @@
 # ReviewTree 实施计划
 
-> 状态：第二轮开发完成，待发布。最后更新：2026-07-29。
+> 状态：第二轮开发完成，已推送草稿 PR，待合并发布。最后更新：2026-07-29。
 
 ## 范围与默认决策
 
@@ -21,7 +21,7 @@
 ## 验证记录
 
 - `npm run check`、`npm run test`、`npm run lint`、`npm run build`：通过（2026-07-29）。
-- `cd src-tauri && cargo test`：8 个测试通过（2026-07-29）。
+- `cd src-tauri && cargo test`：16 个测试通过，1 个性能基准默认忽略（2026-07-29）。
 - `npm run tauri build`：通过，已生成 arm64 `.app` 与 DMG。
-- 启动检查：运行打包应用 3 秒后进程存活，日志无阻塞错误。
+- `hdiutil verify release/ReviewTree-0.2.0-macos-aarch64.dmg`：通过；DMG 已构建但尚未 Apple 签名或公证。
 - 已新增供后续 Codex 使用的 `docs/importing-learning-tasks.md`，明确 Markdown/CSV/JSON 导入流程与安全边界。

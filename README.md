@@ -61,4 +61,4 @@ macOS 默认目录：`~/Library/Application Support/com.reviewtree.desktop/`。
 - 备注按纯文本保存并可包含 Markdown；目前没有渲染预览面板。
 - `app_settings` 已迁移，主题遵从系统，但还没有独立设置页或日志查看界面。
 
-参见 [开发说明](docs/development-guide.md)、[架构](docs/architecture.md)、[数据模型](docs/data-model.md)、[导入说明（供 Codex 使用）](docs/importing-learning-tasks.md)、[导入导出格式](docs/import-export-format.md)、[性能报告](docs/performance-report.md) 和 [手动验收清单](docs/manual-test-checklist.md)。
+参见 [工作内容介绍](docs/work-overview.md)、[交接日志](docs/handoff-log.md)、[开发说明](docs/development-guide.md)、[架构](docs/architecture.md)、[数据模型](docs/data-model.md)、[导入说明（供 Codex 使用）](docs/importing-learning-tasks.md)、[导入导出格式](docs/import-export-format.md)、[性能报告](docs/performance-report.md) 和 [手动验收清单](docs/manual-test-checklist.md)。
