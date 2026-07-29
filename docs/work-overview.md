@@ -7,6 +7,7 @@ ReviewTree 是本地优先、单用户的复习任务桌面应用。它以无限
 ## 用户可完成的工作
 
 - 建立、重命名、移动、删除无限层级的学习节点；通过键盘或拖放调整结构。
+- 使用蓝色知识树图标启动应用；macOS 窗口关闭会先保障备注保存，成功后退出。
 - 在节点上维护状态、进度与备注；备注会在停止输入 700ms 后自动保存，切换节点或关闭窗口前会再尝试保存。
 - 开始/停止计时、手动补录时长，编辑或删除单条学习记录，并查看节点与子树累计时长。
 - 导入 Markdown 大纲、CSV 节点表，或用 JSON 完整恢复一份 ReviewTree 备份；导入和删除前会自动产生保护备份。
@@ -35,9 +36,9 @@ ReviewTree 是本地优先、单用户的复习任务桌面应用。它以无限
 
 ## 当前版本与发布物
 
-- 版本：`0.2.0`
-- macOS arm64 DMG：`release/ReviewTree-0.2.0-macos-aarch64.dmg`
-- SHA-256：`6292213cd2cafcb9497fab5ab06e9282224affbbfe8660388ed408aa1f1d0cb1`
+- 版本：`0.2.1`
+- macOS arm64 DMG：`release/ReviewTree-0.2.1-macos-aarch64.dmg`
+- SHA-256：`b7bb7b65922e00a8fc8a6ccd7a207250ebd93a196bd40f221d1b410e70e266b5`
 - 发布包尚未使用 Apple Developer 证书签名或公证；首次启动可能需要用户在 macOS 隐私与安全性中手动允许。
 
 具体开发、打包和验证命令见 [开发说明](development-guide.md)，本次交接状态见[交接日志](handoff-log.md)。

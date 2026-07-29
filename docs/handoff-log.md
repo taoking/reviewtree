@@ -6,14 +6,14 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| Git 分支 | `agent/stability-safety` |
-| 最新提交 | 以 `git log -1 --oneline` 为准；本轮在 PR #1 上完成合并前修复 |
-| 草稿 PR | [#1](https://github.com/taoking/reviewtree/pull/1)，目标 `main` |
-| GitHub CI | 两次 `verify` macOS 工作流均成功 |
+| Git 分支 | `main` |
+| 最新提交 | 以 `git log -1 --oneline` 为准；当前待提交的是 0.2.1 图标与关闭修复 |
+| PR #1 | [#1](https://github.com/taoking/reviewtree/pull/1) 已合并至 `main` |
+| GitHub CI | PR #1 的两次 `verify` macOS 工作流均成功；0.2.1 推送后应确认 `main` 的新工作流结果 |
 | 工作区 | `reviewtree_next_round_codex_prompt.md` 与 `reviewtree_pre_merge_fix_codex_prompt.md` 是本地需求输入，不应默认加入提交 |
-| 版本 / 包 | `0.2.0` / `release/ReviewTree-0.2.0-macos-aarch64.dmg` |
+| 版本 / 包 | `0.2.1` / `release/ReviewTree-0.2.1-macos-aarch64.dmg` |
 
-本轮按用户明确授权，在全部验证及 CI 成功后将 PR #1 设为 Ready 并合并 `main`。之后的新需求应从最新 `main` 建立 `agent/<描述>` 分支；不得自行删除本地需求文件。
+PR #1 已按用户授权合并 `main`。本轮用户要求将 0.2.1 直接推送 `main`；之后的新需求应从最新 `main` 建立 `agent/<描述>` 分支；不得自行删除本地需求文件。
 
 ## 本轮合并前修复
 
@@ -21,6 +21,11 @@
 - NodeDetail 在同节点刷新时保护 dirty/saving/error 草稿，clean/saved 状态可同步服务端；切换节点会作废旧备注与学习记录请求。
 - 临时节点输入使用同步锁避免 Enter、blur 和快速连按造成重复创建；Enter 成功后连续创建同级，blur 成功后结束，失败可保留标题重试。
 - 错误日志在达到 5MB 时轮转为单个 `reviewtree.log.1`；学习记录编辑限制已在 README 和手动清单中明确。
+
+## 合并后的外观与窗口修复
+
+- `src-tauri/icons/reviewtree-icon.svg` 是可维护的源图标；构建时同步生成 `icon.png` 与 macOS `icon.icns`。
+- `src/lib/safeWindowClose.ts` 以同步拦截、异步 flush、带重入保护的二次 `close()` 修复 macOS 左上角红色关闭按钮；单元测试覆盖成功、失败和重复请求。
 
 ## 已完成的第二轮工作
 
@@ -61,16 +66,16 @@
 ```bash
 npm run check
 npm run lint
-npm run test       # 4 个测试文件、11 个测试
+npm run test       # 5 个测试文件、14 个测试
 npm run build
 (cd src-tauri && cargo fmt --check)
 (cd src-tauri && cargo test)  # 21 通过，1 个性能基准默认忽略
 (cd src-tauri && cargo clippy -- -D warnings)
 (cd src-tauri && cargo test performance_baseline_for_large_local_library -- --ignored --nocapture)  # bootstrap 69ms，搜索 80ms
-hdiutil verify release/ReviewTree-0.2.0-macos-aarch64.dmg
+hdiutil verify release/ReviewTree-0.2.1-macos-aarch64.dmg
 ```
 
-DMG 完整性校验通过，并已在 macOS 27.0 上完成节点、备注、状态进度及学习记录的真实冒烟验收；CSV 循环拒绝由 Rust 回归测试覆盖，尚未做该项 UI 冒烟。DMG 未签名、未公证。
+0.2.1 DMG 完整性校验通过，内置 ICNS 已与仓库图标逐字节比对一致；窗口关闭路径有 3 项单元测试覆盖成功、失败和重复请求。因本机 UI 自动化管道启动失败，未把 0.2.1 左上角红色按钮的真实点击验收标为完成。DMG 为 ad-hoc 签名，尚未 Apple 公证。
 
 ## 后续 Codex 的最小启动流程
 

@@ -5,6 +5,7 @@ ReviewTree 是本地优先的桌面复习任务记录工具：以无限层级知
 ## 当前功能
 
 - 创建、编辑、删除树节点；新节点在确认标题前不会写入数据库，支持键盘导航、缩进/提升。
+- 使用蓝色知识树应用图标；关闭 macOS 窗口时会先完成备注保存，保存成功后可靠退出。
 - 状态与进度联动；父节点可手动设置或按直接子节点自动汇总。
 - 拖放节点到另一节点下以改变父级，并阻止循环关系。
 - 备注 700ms 防抖自动保存、离开节点和关闭窗口前强制保存；失败时保留内容并可重试。
@@ -37,10 +38,10 @@ npm run tauri build
 
 ## macOS 发布包
 
-Apple Silicon（arm64）DMG 位于 [`release/ReviewTree-0.2.0-macos-aarch64.dmg`](release/ReviewTree-0.2.0-macos-aarch64.dmg)。
+Apple Silicon（arm64）DMG 位于 [`release/ReviewTree-0.2.1-macos-aarch64.dmg`](release/ReviewTree-0.2.1-macos-aarch64.dmg)。
 
 ```text
-SHA-256: 6292213cd2cafcb9497fab5ab06e9282224affbbfe8660388ed408aa1f1d0cb1
+SHA-256: b7bb7b65922e00a8fc8a6ccd7a207250ebd93a196bd40f221d1b410e70e266b5
 ```
 
 该仓库构建的 DMG 尚未使用 Apple Developer 证书签名或公证；首次打开时 macOS 可能要求在“系统设置 → 隐私与安全性”中手动允许。

@@ -1,6 +1,6 @@
 [package]
 name = "reviewtree"
-version = "0.2.0"
+version = "0.2.1"
 description = "本地优先的知识复习树"
 authors = ["ReviewTree contributors"]
 edition = "2021"

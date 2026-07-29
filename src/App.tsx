@@ -6,6 +6,7 @@ import { NodeDetail, type NodeDetailHandle } from './components/NodeDetail';
 import { TreePanel, type CreateRequest } from './components/TreePanel';
 import { ImportDialog } from './components/ImportDialog';
 import { ancestorIds, childrenByParent, formatDuration, visibleNodes } from './domain/tree';
+import { registerSafeWindowClose } from './lib/safeWindowClose';
 import type { BootstrapData, ImportMode, NodeItem } from './types';
 
 type DialogState = { format: 'json' | 'markdown' | 'csv'; content?: string } | null;
@@ -53,20 +54,20 @@ export default function App() {
   }, [query, run]);
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     void (async () => {
       try {
-        unlisten = await getCurrentWindow().onCloseRequested(async (event) => {
-          const saved = (await detailRef.current?.flushNote()) ?? true;
-          if (!saved) {
-            event.preventDefault();
-            setMessage('备注尚未保存，已阻止关闭。请检查网络或重试保存。');
-          }
-        });
+        const listener = await registerSafeWindowClose(
+          getCurrentWindow(),
+          async () => (await detailRef.current?.flushNote()) ?? true,
+          setMessage,
+        );
+        if (disposed) listener(); else unlisten = listener;
       } catch {
         // 浏览器测试环境没有 Tauri 窗口，忽略即可。
       }
     })();
-    return () => unlisten?.();
+    return () => { disposed = true; unlisten?.(); };
   }, []);
 
   const selectedNode = data?.nodes.find((node) => node.id === selectedId) ?? null;

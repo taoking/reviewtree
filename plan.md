@@ -1,6 +1,6 @@
 # ReviewTree 实施计划
 
-> 状态：0.2.0 合并前修复已完成验证，等待 GitHub CI 与合并。最后更新：2026-07-29。
+> 状态：0.2.0 已合并；0.2.1（应用图标与窗口关闭修复）已完成验证，待推送 `main`。最后更新：2026-07-29。
 
 ## 范围与默认决策
 
@@ -17,12 +17,13 @@
 5. **导入导出与保护**（完成）：Markdown/JSON/CSV、预览、事务、自动快照与恢复。
 6. **质量收尾**（完成）：测试、文档与 macOS 构建验证。
 7. **稳定性与数据安全第二轮**（完成）：详见 `docs/next-round-plan.md`。
-8. **0.2.0 合并前修复**（已完成，待合并）：CSV 最终图校验、编辑草稿同步、临时节点提交与日志轮转，详见 `docs/pre-merge-fix-plan.md`。
+8. **0.2.0 合并前修复**（完成，已合并 `main`）：CSV 最终图校验、编辑草稿同步、临时节点提交与日志轮转，详见 `docs/pre-merge-fix-plan.md`。
+9. **应用外观与关闭可靠性**（已完成，待推送）：替换默认图标；同步拦截原生关闭事件，保存成功后显式关闭；已完成 0.2.1 macOS 发布包更新。
 
 ## 验证记录
 
 - `npm run check`、`npm run test`、`npm run lint`、`npm run build`：通过（2026-07-29）。
-- `cd src-tauri && cargo test`：16 个测试通过，1 个性能基准默认忽略（2026-07-29）。
-- `npm run tauri build`：通过，已生成 arm64 `.app` 与 DMG。
-- `hdiutil verify release/ReviewTree-0.2.0-macos-aarch64.dmg`：通过；DMG 已构建但尚未 Apple 签名或公证。
+- `cd src-tauri && cargo test`：21 个测试通过，1 个性能基准默认忽略（2026-07-29）。
+- `npm run tauri build`：通过，已生成 arm64 `.app` 与标准 DMG；发布目录中的同版本 DMG 已由该最终构建覆盖。
+- `hdiutil verify release/ReviewTree-0.2.1-macos-aarch64.dmg`：通过；DMG 已构建但尚未 Apple 签名或公证。
 - 已新增供后续 Codex 使用的 `docs/importing-learning-tasks.md`，明确 Markdown/CSV/JSON 导入流程与安全边界。
